@@ -1,7 +1,6 @@
 package nxovaeng
 
 import com.lagradost.api.Log
-import java.net.URI
 import okhttp3.Interceptor
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -320,15 +319,10 @@ class AdFilterInterceptor : Interceptor {
         fun addSegment(duration: Double, url: String) {
             durations.add(duration)
 
-            // 提取域名
-            try {
-                val uri = URI(url)
-                val domain = uri.host ?: ""
-                if (domain.isNotEmpty()) {
-                    domains.add(domain)
-                }
-            } catch (e: Exception) {
-                // URL 可能是相对路径
+            // 提取域名（跨平台：纯字符串解析，不用 java.net.URI）
+            val domain = extractHost(url)
+            if (domain.isNotEmpty()) {
+                domains.add(domain)
             }
 
             // 提取序号
@@ -356,15 +350,11 @@ class AdFilterInterceptor : Interceptor {
         fun isDomainChanged(url: String): Boolean {
             if (domains.size < 2) return false
 
-            try {
-                val uri = URI(url)
-                val currentDomain = uri.host ?: return false
-                val previousDomain = domains.getOrNull(domains.size - 1) ?: return false
+            val currentDomain = extractHost(url)
+            if (currentDomain.isEmpty()) return false
+            val previousDomain = domains.getOrNull(domains.size - 1) ?: return false
 
-                return currentDomain != previousDomain
-            } catch (e: Exception) {
-                return false
-            }
+            return currentDomain != previousDomain
         }
 
         /** 判断序号是否跳跃 */
@@ -376,6 +366,23 @@ class AdFilterInterceptor : Interceptor {
 
             // 序号跳跃超过 1
             return kotlin.math.abs(currentSeq - previousSeq) > 1
+        }
+
+        /** 从 URL 中提取 host（跨平台：纯字符串解析，不用 java.net.URI；相对路径返回 ""） */
+        private fun extractHost(url: String): String {
+            val rest =
+                    when {
+                        url.contains("://") -> url.substringAfter("://")
+                        url.startsWith("//") -> url.removePrefix("//")
+                        else -> return "" // 相对路径，无 host
+                    }
+            val authority =
+                    rest.substringBefore('/').substringBefore('?').substringBefore('#')
+            val hostPort = authority.substringAfterLast('@', authority)
+            if (hostPort.startsWith("[")) {
+                return hostPort.substringBefore(']').removePrefix("[")
+            }
+            return hostPort.substringBefore(':')
         }
 
         /** 从 URL 中提取序号 */
