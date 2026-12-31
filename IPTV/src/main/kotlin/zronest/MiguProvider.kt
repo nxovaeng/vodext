@@ -53,6 +53,41 @@ object MiguSettings {
     // 账号走请求头，含空格/中文等字符会让请求发不出去，按未登录处理（上游同规则）
     private fun isHeaderValue(value: String): Boolean =
         value.isNotEmpty() && value.all { it.code in 0x21..0x7e }
+
+    /**
+     * Token 失效发现（上游 account.js 同机制）：咪咕对过期/被顶掉的 Token
+     * 不报错，取流照样回可播地址，只是按游客给（body.auth.logined=false，
+     * 上游 2026-10-06 实测）。播放时记下登录结果，设置页据此提示，
+     * 否则画质静默掉档没人察觉。状态只绑当前账号摘要，换账号自动失效。
+     */
+    private fun accountKey(userId: String, token: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest("$userId\n$token".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }.take(12)
+
+    fun noteAuth(userId: String, token: String, logined: Boolean?) {
+        if (logined == null || userId.isEmpty() || token.isEmpty()) return
+        prefs?.edit()
+            ?.putString("authAccountKey", accountKey(userId, token))
+            ?.putBoolean("authLogined", logined)
+            ?.apply()
+    }
+
+    /** 设置页顶部状态行：让配账号的人一眼看出当前是游客、未验证还是 Token 已失效。 */
+    fun statusText(): String {
+        val id = userId
+        val tk = token
+        if (id.isEmpty() && tk.isEmpty()) return "当前：游客模式（720p），填账号后可看高清"
+        if (id.isEmpty() || tk.isEmpty()) return "当前：账号只填了一半，按游客播放，请补全 ID 和 Token"
+        if (!hasAccount) return "当前：账号含空格/中文等非法字符，发不出去，按游客播放，请重新填写"
+        val verified = prefs?.getString("authAccountKey", "") == accountKey(id, tk)
+        if (!verified) return "当前：已填账号，尚未验证（播一个频道后这里会显示结果）"
+        return if (prefs?.getBoolean("authLogined", false) == true) {
+            "当前：账号登录正常（上次取流已登录）"
+        } else {
+            "当前：Token 已被咪咕拒绝（过期或已在别处退出），正按游客播放，请重新获取 Token"
+        }
+    }
 }
 
 data class MiguChannel(
@@ -79,6 +114,21 @@ object MiguApi {
     // 键含账号与档位，改设置后不串旧流。
     private data class CachedUrl(val url: String, val expiresAt: Long)
     private val urlCache = mutableMapOf<String, CachedUrl>()
+
+    /** 设置保存后清缓存，否则改了账号/画质三小时内仍下发旧流（上游同规则）。 */
+    fun clearUrlCache() = urlCache.clear()
+
+    /**
+     * 取流请求统一入口：咪咕回 BLACK_APP_OR_TERMINAL 时切换 appCode 头
+     * 重试一次（上游 2026-12-15 实测带 appCode 会被拒、个别频道又需要，
+     * 两种形态都存在）。只在命中该 rid 时多发一次请求，其余零变化。
+     */
+    private suspend fun playRequest(url: String, headers: Map<String, String>): JSONObject {
+        val resp = JSONObject(app.get(url, headers = headers).text)
+        if (resp.optString("rid") != "BLACK_APP_OR_TERMINAL") return resp
+        val retryHeaders = headers + ("appCode" to "miguvideo_default_android")
+        return JSONObject(app.get(url, headers = retryHeaders).text)
+    }
 
     suspend fun groups(): List<Pair<String, List<MiguChannel>>> {
         val now = System.currentTimeMillis()
@@ -191,7 +241,9 @@ object MiguApi {
         val userId = if (MiguSettings.hasAccount) MiguSettings.userId else ""
         val token = if (MiguSettings.hasAccount) MiguSettings.token else ""
         val rateType = MiguSettings.rateType
-        val cacheKey = "$pid|$userId|$rateType|${MiguSettings.enableH265}"
+        // 键含 Token 摘要：同账号换 Token 不串旧流（摘要只在内存里，不落盘）
+        val tokenKey = if (token.isEmpty()) "" else md5(token).take(8)
+        val cacheKey = "$pid|$userId|$tokenKey|$rateType|${MiguSettings.enableH265}"
         urlCache[cacheKey]?.let {
             if (it.expiresAt > System.currentTimeMillis()) return it.url
         }
@@ -235,7 +287,7 @@ object MiguApi {
             val h265 = if (MiguSettings.enableH265) "&h265N=true" else ""
             val url = "$PLAY_URL?sign=$sign&rateType=$rt&contId=$pid&timestamp=$timestamp" +
                 "&salt=$salt&flvEnable=true&super4k=true$h265"
-            return JSONObject(app.get(url, headers = headers).text)
+            return playRequest(url, headers)
         }
 
         var resp = request(rateType)
@@ -249,6 +301,13 @@ object MiguApi {
             }
         }
         val body = resp.optJSONObject("body") ?: return ""
+        // 带账号取流时记下登录结果供设置页提示；标清不带账号，回的必然未登录，不算数
+        if (rateType != 2 && userId.isNotEmpty() && token.isNotEmpty()) {
+            val auth = body.optJSONObject("auth")
+            if (auth != null && auth.has("logined")) {
+                MiguSettings.noteAuth(userId, token, auth.optBoolean("logined"))
+            }
+        }
         val url = body.optJSONObject("urlInfo")?.optString("url") ?: ""
         if (url.isEmpty()) return ""
         val contId = body.optJSONObject("content")?.optString("contId")?.ifEmpty { pid } ?: pid
@@ -270,7 +329,7 @@ object MiguApi {
             "TerminalId" to "android",
             "X-UP-CLIENT-CHANNEL-ID" to "$appVersion-99000-201600010010028",
         )
-        val resp = JSONObject(app.get(url, headers = headers).text)
+        val resp = playRequest(url, headers)
         val body = resp.optJSONObject("body") ?: return ""
         val streamUrl = body.optJSONObject("urlInfo")?.optString("url") ?: ""
         if (streamUrl.isEmpty()) return ""

@@ -73,6 +73,7 @@ class IPTVPlugin : Plugin() {
             isChecked = MiguSettings.enableH265
         }
 
+        layout.addView(label(MiguSettings.statusText()))
         layout.addView(label("账号 ID"))
         layout.addView(userIdField)
         layout.addView(label("Token"))
@@ -90,6 +91,7 @@ class IPTVPlugin : Plugin() {
                 MiguSettings.rateType =
                     rateOptions[rateSpinner.selectedItemPosition].first
                 MiguSettings.enableH265 = h265Box.isChecked
+                MiguApi.clearUrlCache()
             }
             .setNegativeButton("取消", null)
             .show()
