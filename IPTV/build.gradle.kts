@@ -1,12 +1,12 @@
 // use an integer for version numbers
-version = 5
+version = 6
 
 
 cloudstream {
     language = "zh"
     // All of these properties are optional, you can safely remove them
 
-    description = "中国IPTV直播源 - 直连极速起播，支持同频道多源切换与实时EPG"
+    description = "咪咕视频直播 - 央视、卫视、地方等频道，游客720p，登录后高清"
     authors = listOf("nxovaeng")
 
     /**
@@ -19,8 +19,6 @@ cloudstream {
     status = 1 // will be 3 if unspecified
     tvTypes = listOf(
         "Live",
-        "Movie",
-        "TvSeries"
     )
 
     iconUrl = "https://vod.zrocf.qzz.io/static/tvlogo.png"
