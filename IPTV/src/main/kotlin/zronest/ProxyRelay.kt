@@ -22,13 +22,17 @@ import kotlin.math.min
  */
 
 /** 拦截器内部同步取数：经 chain.proceed 发请求，共享播放器连接池。 */
-class ChainFetcher(private val chain: Interceptor.Chain) {
+interface Fetcher {
+    fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 3000): ChainFetcher.Result
+}
+
+class ChainFetcher(private val chain: Interceptor.Chain) : Fetcher {
     data class Result(val status: Int, val text: String, val finalUrl: String)
 
-    fun get(
+    override fun get(
         url: String,
-        headers: Map<String, String> = emptyMap(),
-        timeoutMs: Int = 3000,
+        headers: Map<String, String>,
+        timeoutMs: Int,
     ): Result {
         val builder = Request.Builder().url(url)
         headers.forEach { (k, v) -> builder.header(k, v) }
@@ -369,6 +373,22 @@ class PlaylistHistory {
                 if (previous != null && fileName(previous) == fileName(t)) previous
                 else { pins[current] = t; line }
             }
+        }
+    }
+}
+
+
+/** 后台主动刷新用：自带 OkHttp 客户端，不依赖拦截器 chain。 */
+class DirectFetcher : Fetcher {
+    override fun get(url: String, headers: Map<String, String>, timeoutMs: Int): ChainFetcher.Result {
+        val builder = Request.Builder().url(url)
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        val client = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+        client.newCall(builder.build()).execute().use {
+            return ChainFetcher.Result(it.code, it.body?.string() ?: "", it.request.url.toString())
         }
     }
 }

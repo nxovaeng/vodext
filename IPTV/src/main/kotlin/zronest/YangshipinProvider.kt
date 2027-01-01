@@ -219,6 +219,8 @@ object YangshipinApi {
         var manifestAt: Long = 0
         var refreshMs: Long = 5_000
         var cooldownUntil: Long = 0
+        @Volatile var lastAccessAt: Long = 0
+        @Volatile var refresherRunning: Boolean = false
         val history = PlaylistHistory()
     }
 
@@ -252,6 +254,38 @@ object YangshipinApi {
      * 取一份下发清单。共享缓存按片长 4-10 秒；主备轮换；全 403 冷却
      * 30 秒；失败旧清单顶住（返回 lastText），从未成功才返回 null。
      */
+    /** 播放期间后台主动刷新清单，不等播放器轮询；2 分钟无访问自停。 */
+    private fun ensureRefresher(channel: YspChannel, st: ChannelState) {
+        if (st.refresherRunning) return
+        st.refresherRunning = true
+        Thread {
+            try {
+                val fetcher = DirectFetcher()
+                while (System.currentTimeMillis() - st.lastAccessAt < 120_000) {
+                    Thread.sleep(st.refreshMs.coerceIn(3_000, 10_000))
+                    if (System.currentTimeMillis() - st.lastAccessAt >= 120_000) break
+                    synchronized(st.lock) {
+                        val now = System.currentTimeMillis()
+                        if (now < st.cooldownUntil) return@synchronized
+                        var result = fetchRound(channel, st, fetcher, coldStart = false)
+                        if (result == null && st.entries.isNotEmpty()) {
+                            st.entries = emptyList()
+                            st.history.clearPins()
+                            result = fetchRound(channel, st, fetcher, coldStart = false)
+                        }
+                        if (result != null) {
+                            st.manifest = result
+                            st.manifestAt = System.currentTimeMillis()
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                st.refresherRunning = false
+            }
+        }.apply { isDaemon = true; name = "ysp-refresh-${channel.id}" }.start()
+    }
+
     /** 分片 403 时作废入口缓存，下一轮清单强制换票、轮换 CDN 节点。 */
     fun invalidateEntries() {
         synchronized(states) {
@@ -265,8 +299,10 @@ object YangshipinApi {
         }
     }
 
-    fun relayManifest(channel: YspChannel, fetch: ChainFetcher): String? {
+    fun relayManifest(channel: YspChannel, fetch: Fetcher): String? {
         val st = state(channel.id)
+        st.lastAccessAt = System.currentTimeMillis()
+        ensureRefresher(channel, st)
         synchronized(st.lock) {
             val now = System.currentTimeMillis()
             if (st.manifest.isNotEmpty() && now - st.manifestAt < st.refreshMs) {
@@ -295,10 +331,12 @@ object YangshipinApi {
 
     /** 一轮：必要时取票，按入口顺序试（成功入口已排首位），单 403 换下一个。 */
     private fun fetchRound(
-        channel: YspChannel, st: ChannelState, fetch: ChainFetcher, coldStart: Boolean,
+        channel: YspChannel, st: ChannelState, fetch: Fetcher, coldStart: Boolean,
     ): String? {
         val now = System.currentTimeMillis()
+        var freshTicket = false
         if (st.entries.isEmpty() || now - st.entriesAt > 4 * 60_000L) {
+            freshTicket = true
             if (coldStart && !takeTicketBudget()) return null
             val entries = try {
                 requestPlayUrls(channel, fetch)
@@ -333,6 +371,7 @@ object YangshipinApi {
                 }
                 if (!ManifestUtil.hasSegments(resp.text)) continue
                 // 成功入口下轮优先；媒体清单地址只作本轮结果，不单独缓存刷新
+                st.cooldownUntil = 0
                 st.entries = listOf(entry) + st.entries.filter { it != entry }
                 val td = ManifestUtil.targetDuration(resp.text)
                 st.refreshMs = (td.coerceIn(4, 10) * 1000L).coerceAtLeast(4_000L)
@@ -342,14 +381,21 @@ object YangshipinApi {
             }
         }
         if (st.entries.isNotEmpty() && forbidden == st.entries.size) {
-            recordError("${channel.name} 主备入口清单全部 403，冷却 10 秒：" + forbiddenAddrs.joinToString(" | "))
-            st.cooldownUntil = System.currentTimeMillis() + 10_000L
+            if (freshTicket) {
+                // 新票仍全 403：疑似出口被限，这时才冷却
+                recordError("${channel.name} 新票主备清单全部 403，冷却 10 秒：" + forbiddenAddrs.joinToString(" | "))
+                st.cooldownUntil = System.currentTimeMillis() + 10_000L
+            } else {
+                // 缓存入口失效：当场换票重取，不进冷却（调用方第二轮）
+                recordError("${channel.name} 缓存入口全部 403，换票重取：" + forbiddenAddrs.joinToString(" | "))
+            }
             st.entries = emptyList()
+            st.history.clearPins()
         }
         return null
     }
 
-    private fun requestPlayUrls(channel: YspChannel, fetch: ChainFetcher): List<String> {
+    private fun requestPlayUrls(channel: YspChannel, fetch: Fetcher): List<String> {
         val ticket = createCKey(channel.channelId)
         val params = linkedMapOf(
             "atime" to "120",
