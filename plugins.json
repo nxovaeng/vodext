@@ -1,0 +1,95 @@
+[
+    {
+        "iconUrl": "https://vod.zrocf.qzz.io/static/fflogo.png",
+        "jarFileSize": 314715,
+        "fileHash": "sha256-0bdbd86f9161d7aa882b5274cf812a2c2c014d7fbe014b1e9580f93fd611bc89",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/nxovaeng/vodext",
+        "fileSize": 69991,
+        "status": 1,
+        "language": "zh",
+        "authors": [
+            "nxovaeng"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "AnimeMovie",
+            "Anime"
+        ],
+        "version": 12,
+        "internalName": "ApiCMS",
+        "jarUrl": "https://raw.githubusercontent.com/nxovaeng/vodext/builds/ApiCMS.jar",
+        "description": "TvSeries Anime and Movies",
+        "url": "https://raw.githubusercontent.com/nxovaeng/vodext/builds/ApiCMS.cs3",
+        "name": "ApiCMS",
+        "jarHash": "sha256-ac7109664bf12eb19c1f0149f29ac1cce517bf487fd252fcf1cea0d5c4e9d1df"
+    },
+    {
+        "iconUrl": "https://vod.zrocf.qzz.io/static/long.png",
+        "jarFileSize": 526739,
+        "fileHash": "sha256-e915429ef06e3ddc3c8c088451b761e54456ad6a42ec0643ac8fcb6ddec7ada0",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/nxovaeng/vodext",
+        "fileSize": 93257,
+        "status": 1,
+        "language": "zh",
+        "authors": [
+            "nxovaeng"
+        ],
+        "tvTypes": [
+            "Anime"
+        ],
+        "version": 16,
+        "internalName": "Donghuastream",
+        "jarUrl": "https://raw.githubusercontent.com/nxovaeng/vodext/builds/Donghuastream.jar",
+        "description": "\u56fd\u6f2b2K\u805a\u5408\uff1aDonghuastream / SeaTV",
+        "url": "https://raw.githubusercontent.com/nxovaeng/vodext/builds/Donghuastream.cs3",
+        "name": "Donghuastream",
+        "jarHash": "sha256-1bb3c37c30a34b938c788066b10d4cd396836f38f3ba779bd76dd5c4dce005b3"
+    },
+    {
+        "jarFileSize": 114052,
+        "fileHash": "sha256-e2641cf3e47531ce882770a6f7d84ac5ef289bfb0d07695554843d07bfc31215",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/nxovaeng/vodext",
+        "fileSize": 34005,
+        "status": 3,
+        "language": "zh",
+        "authors": [
+            "nxovaeng"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries",
+            "Anime"
+        ],
+        "version": 2,
+        "internalName": "Guazi",
+        "jarUrl": "https://raw.githubusercontent.com/nxovaeng/vodext/builds/Guazi.jar",
+        "description": "\u74dc\u5b50\u5f71\u89c6 (App\u79c1\u6709\u534f\u8bae)",
+        "url": "https://raw.githubusercontent.com/nxovaeng/vodext/builds/Guazi.cs3",
+        "name": "Guazi",
+        "jarHash": "sha256-94b5893d9ae0a5878b428b2fb5746cadd28aec9db3331729dd33f6490b98d39b"
+    },
+    {
+        "iconUrl": "https://vod.zrocf.qzz.io/static/tvlogo.png",
+        "fileHash": "sha256-63ec8ce284895af05b327b9ce64e48a70f3e81251b09075ce2aa2cc4e432d55a",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/nxovaeng/vodext",
+        "fileSize": 76676,
+        "status": 1,
+        "language": "zh",
+        "authors": [
+            "nxovaeng"
+        ],
+        "tvTypes": [
+            "Live"
+        ],
+        "version": 19,
+        "internalName": "IPTV",
+        "description": "\u592e\u89c6\u9891\u76f4\u64ad\uff08\u514d\u8d391080p\uff09+ \u54aa\u5495\u76f4\u64ad\uff08\u5730\u65b9\u53f0\u5168\uff0c\u6e38\u5ba2540p\uff0c\u767b\u5f55\u540e\u9ad8\u6e05\uff09\uff0c\u592e\u89c6\u9891\u62e6\u622a\u5668\u4ee3\u7406\u62c9\u6d41\u514d\u540e\u7aef",
+        "url": "https://raw.githubusercontent.com/nxovaeng/vodext/builds/IPTV.cs3",
+        "name": "IPTV"
+    }
+]
