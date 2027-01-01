@@ -260,6 +260,7 @@ object YangshipinApi {
                 return st.manifest
             }
             if (now < st.cooldownUntil) {
+                st.manifestAt = now
                 return st.history.lastText.ifEmpty { null }
             }
             val coldStart = st.manifestAt == 0L || now - st.manifestAt > 30_000
@@ -274,6 +275,7 @@ object YangshipinApi {
                 st.manifestAt = System.currentTimeMillis()
                 return result
             }
+            st.manifestAt = System.currentTimeMillis()
             return st.history.lastText.ifEmpty { null }
         }
     }
@@ -283,7 +285,7 @@ object YangshipinApi {
         channel: YspChannel, st: ChannelState, fetch: ChainFetcher, coldStart: Boolean,
     ): String? {
         val now = System.currentTimeMillis()
-        if (st.entries.isEmpty() || now - st.entriesAt > 5 * 60_000L) {
+        if (st.entries.isEmpty() || now - st.entriesAt > 4 * 60_000L) {
             if (coldStart && !takeTicketBudget()) return null
             val entries = try {
                 requestPlayUrls(channel, fetch)
@@ -327,8 +329,8 @@ object YangshipinApi {
             }
         }
         if (st.entries.isNotEmpty() && forbidden == st.entries.size) {
-            recordError("${channel.name} 主备入口清单全部 403，冷却 30 秒：" + forbiddenAddrs.joinToString(" | "))
-            st.cooldownUntil = System.currentTimeMillis() + 30_000L
+            recordError("${channel.name} 主备入口清单全部 403，冷却 10 秒：" + forbiddenAddrs.joinToString(" | "))
+            st.cooldownUntil = System.currentTimeMillis() + 10_000L
             st.entries = emptyList()
         }
         return null
