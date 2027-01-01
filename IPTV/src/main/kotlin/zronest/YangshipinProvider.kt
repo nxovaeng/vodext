@@ -18,8 +18,8 @@ import java.util.UUID
  * 换回明文 HLS 主备入口，清单与分片由播放器直连官方 CDN。
  * 会员频道（网页加扰）与投屏档（服务端转发）不在此列。
  *
- * 长挂一个台是主要场景：取票结果缓存 5 分钟，失败冷却 30 秒不连环打官方
- * （取票有 IP 限频），主备入口都给播放器作两条线路。
+ * 长挂一个台是主要场景：每次现取票不复用入口，失败冷却 30 秒不连环打官方
+ * （取票有 IP 限频），只给一条拍平后的媒体清单链。
  */
 data class YspChannel(
     val id: String,
@@ -119,21 +119,59 @@ object YangshipinApi {
             )
     }
 
-    /** 取主备播放入口；缓存 5 分钟，失败冷却 30 秒。 */
-    suspend fun playUrls(channel: YspChannel): List<String> {
+    /**
+     * 取一条可播的媒体清单地址。每次现取票、不复用入口：官方 CDN 对同一
+     * 入口地址重复取清单会回 403（上游实测），缓存复用或主备双链被播放器
+     * 探活各取一次，都会把入口用掉、正式播放时 2004 退出。
+     * 预取主清单并拍平到子清单（媒体清单），与上游中继下发的是同一层。
+     * 失败冷却 30 秒，期间不打官方（取票 IP 限频）。
+     */
+    suspend fun playUrl(channel: YspChannel): String {
         urlCache[channel.id]?.let {
-            if (it.expiresAt > System.currentTimeMillis()) return it.urls
+            if (it.urls.isEmpty() && it.expiresAt > System.currentTimeMillis()) return ""
         }
-        val urls = try {
+        val entries = try {
             requestPlayUrls(channel)
         } catch (e: Exception) {
             emptyList()
         }
-        urlCache[channel.id] = CachedUrls(
-            urls,
-            System.currentTimeMillis() + if (urls.isEmpty()) 30_000L else 5 * 60_000L
-        )
-        return urls
+        var result = ""
+        for (entry in entries) {
+            result = resolveMediaPlaylist(entry)
+            if (result.isNotEmpty()) break
+        }
+        if (result.isEmpty()) {
+            urlCache[channel.id] = CachedUrls(emptyList(), System.currentTimeMillis() + 30_000L)
+        }
+        return result
+    }
+
+    /** 取主清单，拍平到第一个子清单；本身已是媒体清单则原样返回。 */
+    private suspend fun resolveMediaPlaylist(entry: String): String {
+        return try {
+            val text = app.get(
+                entry,
+                headers = mapOf(
+                    "Accept" to "application/vnd.apple.mpegurl,application/json,*/*",
+                    "Referer" to "https://live.cctv.cn/",
+                    "User-Agent" to "qqlive",
+                )
+            ).text
+            if (!text.trimStart().startsWith("#EXTM3U")) return ""
+            val lines = text.lines()
+            for (i in lines.indices) {
+                if (!lines[i].trim().startsWith("#EXT-X-STREAM-INF")) continue
+                for (j in i + 1 until lines.size) {
+                    val value = lines[j].trim()
+                    if (value.isEmpty() || value.startsWith("#")) continue
+                    val variant = java.net.URI(entry).resolve(value).toString()
+                    return if (isOfficialMediaUrl(variant)) variant else ""
+                }
+            }
+            entry
+        } catch (e: Exception) {
+            ""
+        }
     }
 
     private suspend fun requestPlayUrls(channel: YspChannel): List<String> {
@@ -421,16 +459,14 @@ class YangshipinProvider : MainAPI() {
     ): Boolean {
         val id = data.substringAfterLast("/")
         val channel = YangshipinApi.channels.firstOrNull { it.id == id } ?: return false
-        val urls = YangshipinApi.playUrls(channel)
-        if (urls.isEmpty()) return false
-        urls.forEachIndexed { index, url ->
-            callback.invoke(
-                newExtractorLink(name, "线路${index + 1}", url, ExtractorLinkType.M3U8) {
-                    referer = "https://live.cctv.cn/"
-                    headers = mapOf("User-Agent" to "qqlive")
-                }
-            )
-        }
+        val url = YangshipinApi.playUrl(channel)
+        if (url.isEmpty()) return false
+        callback.invoke(
+            newExtractorLink(name, name, url, ExtractorLinkType.M3U8) {
+                referer = "https://live.cctv.cn/"
+                headers = mapOf("User-Agent" to "qqlive")
+            }
+        )
         return true
     }
 }
