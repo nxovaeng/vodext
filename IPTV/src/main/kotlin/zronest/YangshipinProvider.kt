@@ -279,7 +279,8 @@ object YangshipinApi {
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                recordError("${channel.name} 后台刷新异常：${e.javaClass.simpleName} ${e.message}")
             } finally {
                 st.refresherRunning = false
             }

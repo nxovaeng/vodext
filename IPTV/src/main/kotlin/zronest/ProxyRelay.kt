@@ -121,8 +121,8 @@ object ManifestUtil {
  */
 class PlaylistHistory {
     companion object {
-        const val HISTORY_SECONDS = 30.0
-        const val HISTORY_MAX_SEGMENTS = 10
+        const val HISTORY_SECONDS = 60.0
+        const val HISTORY_MAX_SEGMENTS = 20
         const val HISTORY_MIN_SEGMENTS = 6
         const val HISTORY_IDLE_MS = 30_000L
         const val LAG_TOLERANCE = 10L
@@ -380,10 +380,12 @@ class PlaylistHistory {
 
 /** 后台主动刷新用：自带 OkHttp 客户端，不依赖拦截器 chain。 */
 class DirectFetcher : Fetcher {
+    companion object { private val sharedClient = okhttp3.OkHttpClient() }
+
     override fun get(url: String, headers: Map<String, String>, timeoutMs: Int): ChainFetcher.Result {
         val builder = Request.Builder().url(url)
         headers.forEach { (k, v) -> builder.header(k, v) }
-        val client = okhttp3.OkHttpClient.Builder()
+        val client = sharedClient.newBuilder()
             .connectTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
