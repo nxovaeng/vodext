@@ -152,6 +152,9 @@ class PlaylistHistory {
 
     private val entries = sortedMapOf<Long, Segment>()
     private val pins = mutableMapOf<Long, String>()
+
+    /** 换票/作废入口时清钉，旧入口 token 分片不再下发。 */
+    fun clearPins() { pins.clear() }
     private var identity: String = ""
     private var tail: Long = -1
     private var servedTail: Long = -1
@@ -216,8 +219,13 @@ class PlaylistHistory {
         return Parsed(header, segments, keptFrom, identity, declared)
     }
 
-    /** 同序号始终用最新分片地址：换票后旧入口 token 分片实测 403，不钉旧地址。 */
+    /** 同序号只下发首次见到的分片地址（文件名相同才沿用，换流以新为准）。 */
     private fun pin(segment: Segment): Segment {
+        val previous = pins[segment.seq]
+        if (previous != null && fileName(previous) == segment.fileName) {
+            if (previous == segment.url) return segment
+            return segment.copy(url = previous, lines = segment.lines.dropLast(1) + previous)
+        }
         pins[segment.seq] = segment.url
         return segment
     }

@@ -259,6 +259,7 @@ object YangshipinApi {
                 synchronized(st.lock) {
                     st.entries = emptyList()
                     st.manifestAt = 0
+                    st.history.clearPins()
                 }
             }
         }
