@@ -6,7 +6,7 @@ cloudstream {
     language = "zh"
     // All of these properties are optional, you can safely remove them
 
-    description = "咪咕视频直播 - 央视、卫视、地方等频道，游客720p，登录后高清"
+    description = "央视频直播（免费1080p）+ 咪咕直播（地方台全，游客540p，登录后高清）"
     authors = listOf("nxovaeng")
 
     /**

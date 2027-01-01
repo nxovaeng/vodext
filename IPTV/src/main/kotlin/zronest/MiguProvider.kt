@@ -393,7 +393,7 @@ object MiguApi {
 
 class MiguProvider : MainAPI() {
     override var mainUrl = "https://www.miguvideo.com"
-    override var name = "咪咕视频"
+    override var name = "咪咕直播"
     override var lang = "zh"
     override val hasMainPage = true
     override val hasDownloadSupport = false

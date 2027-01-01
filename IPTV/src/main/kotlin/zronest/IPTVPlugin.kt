@@ -16,6 +16,7 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class IPTVPlugin : Plugin() {
     override fun load(context: Context) {
         MiguSettings.init(context)
+        registerMainAPI(YangshipinProvider())
         registerMainAPI(MiguProvider())
 
         openSettings = {
