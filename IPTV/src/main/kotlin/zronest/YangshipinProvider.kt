@@ -226,6 +226,13 @@ object YangshipinApi {
     @Volatile var lastError: String = ""
         private set
 
+    /** 记录最近错误，带本地时间（HH:mm:ss），设置页可见。 */
+    fun recordError(message: String) {
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.CHINA)
+            .format(java.util.Date())
+        lastError = "[$time] $message"
+    }
+
     private val states = mutableMapOf<String, ChannelState>()
     private val ticketTimes = ArrayDeque<Long>()
 
@@ -288,16 +295,25 @@ object YangshipinApi {
             st.entriesAt = now
         }
         var forbidden = 0
+        val forbiddenAddrs = mutableListOf<String>()
         for (entry in st.entries) {
             try {
                 var resp = fetch.get(entry, UPSTREAM_HEADERS)
-                if (resp.status == 403) { forbidden++; continue }
+                if (resp.status == 403) {
+                    forbidden++; forbiddenAddrs.add(entry)
+                    recordError("${channel.name} 清单 403：$entry")
+                    continue
+                }
                 if (resp.status != 200 || !ManifestUtil.isManifest(resp.text)) continue
                 val variant = ManifestUtil.firstVariant(resp.text, resp.finalUrl)
                 if (variant != null) {
                     if (!isOfficialMediaUrl(variant)) continue
                     resp = fetch.get(variant, UPSTREAM_HEADERS)
-                    if (resp.status == 403) { forbidden++; continue }
+                    if (resp.status == 403) {
+                        forbidden++; forbiddenAddrs.add(variant)
+                        recordError("${channel.name} 子清单 403：$variant")
+                        continue
+                    }
                     if (resp.status != 200 || !ManifestUtil.isManifest(resp.text)) continue
                 }
                 if (!ManifestUtil.hasSegments(resp.text)) continue
@@ -311,7 +327,7 @@ object YangshipinApi {
             }
         }
         if (st.entries.isNotEmpty() && forbidden == st.entries.size) {
-            lastError = "${channel.name} 主备入口清单全部 403，冷却 30 秒"
+            recordError("${channel.name} 主备入口清单全部 403，冷却 30 秒：" + forbiddenAddrs.joinToString(" | "))
             st.cooldownUntil = System.currentTimeMillis() + 30_000L
             st.entries = emptyList()
         }
@@ -374,7 +390,7 @@ object YangshipinApi {
         )
         val iret = resp.optInt("iretcode", -1)
         if (iret != 0) {
-            lastError = "${channel.name} 取票接口 iretcode=$iret ${resp.optString("errinfo")}".trim()
+            recordError(("${channel.name} 取票接口 iretcode=$iret " + resp.optString("errinfo")).trim())
             return emptyList()
         }
         // 与上游 collectUrls 逐项对齐：playurl + backurl_list/backurlList/backurl
@@ -396,7 +412,7 @@ object YangshipinApi {
         }
         val urls = values.map { it.trim() }.distinct().filter { isOfficialMediaUrl(it) }
         if (urls.isEmpty()) {
-            lastError = "${channel.name} 取票接口未返回可用 HLS 地址（iretcode=0）"
+            recordError("${channel.name} 取票接口未返回可用 HLS 地址（iretcode=0）")
         }
         return urls
     }
@@ -652,6 +668,10 @@ class YangshipinInterceptor : Interceptor {
         }
         val builder = request.newBuilder()
         YangshipinApi.UPSTREAM_HEADERS.forEach { (k, v) -> builder.header(k, v) }
-        return chain.proceed(builder.build())
+        val response = chain.proceed(builder.build())
+        if (response.code == 403) {
+            YangshipinApi.recordError("分片 403：${request.url}")
+        }
+        return response
     }
 }
