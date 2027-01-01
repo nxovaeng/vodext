@@ -140,6 +140,9 @@ object YangshipinApi {
             result = resolveMediaPlaylist(entry)
             if (result.isNotEmpty()) break
         }
+        // 预取拍平失败不等于播不了：回退直给入口，让播放器自己取清单，
+        // 总好过一条链都不给（v8 实测全台「未找到链接」）。
+        if (result.isEmpty() && entries.isNotEmpty()) result = entries.first()
         if (result.isEmpty()) {
             urlCache[channel.id] = CachedUrls(emptyList(), System.currentTimeMillis() + 30_000L)
         }
