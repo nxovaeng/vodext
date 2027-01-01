@@ -16,6 +16,8 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class IPTVPlugin : Plugin() {
     override fun load(context: Context) {
         MiguSettings.init(context)
+        M3uSettings.init(context)
+        registerMainAPI(M3uProvider())
         registerMainAPI(YangshipinProvider())
         registerMainAPI(MiguProvider())
 
@@ -47,6 +49,7 @@ class IPTVPlugin : Plugin() {
                 }
             }
 
+        val m3uField = field("m3u 订阅地址（默认本机后端）", M3uSettings.subscriptionUrl)
         val userIdField = field("咪咕账号 ID（不填为游客）", MiguSettings.userId)
         val tokenField = field("咪咕 Token", MiguSettings.token, password = true)
 
@@ -74,6 +77,8 @@ class IPTVPlugin : Plugin() {
             isChecked = MiguSettings.enableH265
         }
 
+        layout.addView(label("直播订阅"))
+        layout.addView(m3uField)
         layout.addView(label(MiguSettings.statusText()))
         layout.addView(label("账号 ID"))
         layout.addView(userIdField)
@@ -87,6 +92,7 @@ class IPTVPlugin : Plugin() {
             .setTitle("咪咕视频设置")
             .setView(layout)
             .setPositiveButton("保存") { _, _ ->
+                M3uSettings.subscriptionUrl = m3uField.text.toString()
                 MiguSettings.userId = userIdField.text.toString()
                 MiguSettings.token = tokenField.text.toString()
                 MiguSettings.rateType =
