@@ -127,16 +127,9 @@ class M3uProvider : MainAPI() {
         val all = channels()
         val channel = all.firstOrNull { it.url == url }
             ?: return newMovieLoadResponse("直播频道", url, TvType.Live, url)
-        val groupChannels = all.filter { it.group == channel.group }
-        val episodes = groupChannels.mapIndexed { index, ch ->
-            newEpisode(ch.url, fix = false, initializer = {
-                this.name = ch.name
-                this.episode = index + 1
-                this.posterUrl = ch.logo
-            })
-        }
-        return newTvSeriesLoadResponse(channel.name, url, TvType.TvSeries, episodes) {
-            plot = "${channel.group} · 共 ${episodes.size} 个频道"
+        // 直播点开直接播，不套剧集选集；换台回频道列表
+        return newMovieLoadResponse(channel.name, url, TvType.Live, url) {
+            plot = channel.group
             posterUrl = channel.logo
         }
     }

@@ -633,16 +633,9 @@ class YangshipinProvider : MainAPI() {
         val id = url.substringAfterLast("/")
         val channel = YangshipinApi.channels.firstOrNull { it.id == id }
             ?: return newMovieLoadResponse("直播频道", id, TvType.Live, id)
-        val groupChannels = YangshipinApi.channels.filter { it.group == channel.group }
-        val episodes = groupChannels.mapIndexed { index, ch ->
-            newEpisode(ch.id, fix = false, initializer = {
-                this.name = ch.name
-                this.episode = index + 1
-                this.posterUrl = YangshipinApi.logoUrl(ch)
-            })
-        }
-        return newTvSeriesLoadResponse(channel.name, id, TvType.TvSeries, episodes) {
-            plot = "央视频${channel.group} · 共 ${episodes.size} 个频道 · 免费 1080p"
+        // 直播点开直接播，不套剧集选集；换台回频道列表
+        return newMovieLoadResponse(channel.name, id, TvType.Live, id) {
+            plot = "央视频${channel.group} · 免费 1080p"
             posterUrl = YangshipinApi.logoUrl(channel)
         }
     }

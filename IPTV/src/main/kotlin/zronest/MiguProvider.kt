@@ -448,20 +448,11 @@ class MiguProvider : MainAPI() {
         val group = groups.firstOrNull { g -> g.second.any { it.pid == pid } }
         val channel = group?.second?.firstOrNull { it.pid == pid }
             ?: return newMovieLoadResponse("直播频道", pid, TvType.Live, pid)
-
-        // 同组频道作换台列表，点哪个播哪个
-        val episodes = group.second.mapIndexed { index, ch ->
-            newEpisode(ch.pid, fix = false, initializer = {
-                this.name = ch.name
-                this.episode = index + 1
-                this.posterUrl = ch.logo.ifEmpty { null }
-            })
-        }
         val program = MiguApi.currentProgram(pid)
-        return newTvSeriesLoadResponse(channel.name, pid, TvType.TvSeries, episodes) {
+        // 直播点开直接播，不套剧集选集；换台回频道列表
+        return newMovieLoadResponse(channel.name, pid, TvType.Live, pid) {
+            plot = program ?: "咪咕${group.first}"
             posterUrl = channel.logo.ifEmpty { null }
-            plot = listOf(program, "咪咕${channel.group} · 共 ${episodes.size} 个频道")
-                .filter { it.isNotEmpty() }.joinToString("\n")
         }
     }
 
