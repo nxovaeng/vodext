@@ -252,6 +252,18 @@ object YangshipinApi {
      * 取一份下发清单。共享缓存按片长 4-10 秒；主备轮换；全 403 冷却
      * 30 秒；失败旧清单顶住（返回 lastText），从未成功才返回 null。
      */
+    /** 分片 403 时作废入口缓存，下一轮清单强制换票、轮换 CDN 节点。 */
+    fun invalidateEntries() {
+        synchronized(states) {
+            states.values.forEach { st ->
+                synchronized(st.lock) {
+                    st.entries = emptyList()
+                    st.manifestAt = 0
+                }
+            }
+        }
+    }
+
     fun relayManifest(channel: YspChannel, fetch: ChainFetcher): String? {
         val st = state(channel.id)
         synchronized(st.lock) {
@@ -679,6 +691,7 @@ class YangshipinInterceptor : Interceptor {
         val second = chain.proceed(retry)
         if (second.code == 403) {
             YangshipinApi.recordError("分片去Referer仍403：${request.url}")
+            YangshipinApi.invalidateEntries()
         }
         return second
     }
