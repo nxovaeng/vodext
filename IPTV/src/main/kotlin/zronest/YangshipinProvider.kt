@@ -666,12 +666,18 @@ class YangshipinInterceptor : Interceptor {
                 ?: return syntheticError(request, 502, "yangshipin manifest unavailable")
             return syntheticManifest(request, text)
         }
-        val builder = request.newBuilder()
-        YangshipinApi.UPSTREAM_HEADERS.forEach { (k, v) -> builder.header(k, v) }
-        val response = chain.proceed(builder.build())
-        if (response.code == 403) {
-            YangshipinApi.recordError("分片 403：${request.url}")
+        // 分片原样透传：docker 中继里分片由播放器直拉、不带 qqlive 头；
+        // 给分片加 UA/Referer 实测阿里 CDN 回 403（湖南卫视）。
+        val response = chain.proceed(request)
+        if (response.code != 403) return response
+        YangshipinApi.recordError("分片 403：${request.url}")
+        // 去掉 Referer 再试一次（播放器默认可能带清单地址作 Referer）
+        response.close()
+        val retry = request.newBuilder().removeHeader("Referer").build()
+        val second = chain.proceed(retry)
+        if (second.code == 403) {
+            YangshipinApi.recordError("分片去Referer仍403：${request.url}")
         }
-        return response
+        return second
     }
 }
