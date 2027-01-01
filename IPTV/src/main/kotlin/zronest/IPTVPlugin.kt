@@ -80,6 +80,9 @@ class IPTVPlugin : Plugin() {
         layout.addView(label("直播订阅"))
         layout.addView(m3uField)
         layout.addView(label(MiguSettings.statusText()))
+        if (YangshipinApi.lastError.isNotEmpty()) {
+            layout.addView(label("央视频最近错误：${YangshipinApi.lastError}"))
+        }
         layout.addView(label("账号 ID"))
         layout.addView(userIdField)
         layout.addView(label("Token"))

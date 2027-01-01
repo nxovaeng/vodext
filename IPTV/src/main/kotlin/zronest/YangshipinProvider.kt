@@ -5,6 +5,8 @@ import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import okhttp3.Interceptor
+import okhttp3.Response
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
@@ -15,11 +17,13 @@ import java.util.UUID
  *
  * 取流算法移植自 akiralereal/iptv（GPL-3.0）的 extractors/yangshipin 原方案：
  * 冒充 iPhone 客户端，以腾讯 TEA 封装的 cKey 票据向 bkliveinfo 接口取票，
- * 换回明文 HLS 主备入口，清单与分片由播放器直连官方 CDN。
- * 会员频道（网页加扰）与投屏档（服务端转发）不在此列。
+ * 换回明文 HLS 主备入口。会员频道（网页加扰）与投屏档不在此列。
  *
- * 长挂一个台是主要场景：每次现取票不复用入口，失败冷却 30 秒不连环打官方
- * （取票有 IP 限频），只给一条拍平后的媒体清单链。
+ * 播放走 Interceptor 代理拉流（免后端）：播放器只看到假地址清单，拦截器
+ * 内部按上游 resolver 语义主备入口轮换刷新清单（成功入口下轮优先、单个
+ * 403 换下一个、主备全 403 才冷却 30 秒、从不把重定向后的媒体清单地址
+ * 当唯一刷新目标），分片经拦截器代拉，取票/清单/分片同一连接池。
+ * 直连官方清单实测几分钟被 403 退出，此形态为躲开那一层。
  */
 data class YspChannel(
     val id: String,
@@ -191,8 +195,11 @@ object YangshipinApi {
         YspChannel("xjws", "新疆卫视", "2019927403", "600152138", group = "卫视"),
     )
 
-    private data class CachedUrls(val urls: List<String>, val expiresAt: Long)
-    private val urlCache = mutableMapOf<String, CachedUrls>()
+    val UPSTREAM_HEADERS = mapOf(
+        "Accept" to "application/vnd.apple.mpegurl,application/json,*/*",
+        "Referer" to "https://live.cctv.cn/",
+        "User-Agent" to "qqlive",
+    )
 
     private fun isOfficialMediaUrl(value: String): Boolean {
         val host = value.substringAfter("://", "").substringBefore("/").substringBefore(":")
@@ -202,65 +209,116 @@ object YangshipinApi {
             )
     }
 
+    // ---- Interceptor 中继状态（按频道隔离，请求驱动、无后台线程） ----
+
+    private class ChannelState {
+        val lock = Any()
+        var entries: List<String> = emptyList() // 主备入口，成功者排首位
+        var entriesAt: Long = 0
+        var manifest: String = ""
+        var manifestAt: Long = 0
+        var refreshMs: Long = 5_000
+        var cooldownUntil: Long = 0
+        val history = PlaylistHistory()
+    }
+
+    /** 最近错误（设置页可见）：区分接口没给地址与给了但清单 403。 */
+    @Volatile var lastError: String = ""
+        private set
+
+    private val states = mutableMapOf<String, ChannelState>()
+    private val ticketTimes = ArrayDeque<Long>()
+
+    private fun state(id: String): ChannelState =
+        synchronized(states) { states.getOrPut(id) { ChannelState() } }
+
+    /** 冷启动取票令牌桶：整机每分钟 20 张新票（上游量级，防出口限频）。 */
+    private fun takeTicketBudget(): Boolean = synchronized(ticketTimes) {
+        val now = System.currentTimeMillis()
+        while (ticketTimes.isNotEmpty() && now - ticketTimes.first() > 60_000) {
+            ticketTimes.removeFirst()
+        }
+        if (ticketTimes.size >= 20) false else { ticketTimes.addLast(now); true }
+    }
+
     /**
-     * 取一条可播的媒体清单地址。每次现取票、不复用入口：官方 CDN 对同一
-     * 入口地址重复取清单会回 403（上游实测），缓存复用或主备双链被播放器
-     * 探活各取一次，都会把入口用掉、正式播放时 2004 退出。
-     * 预取主清单并拍平到子清单（媒体清单），与上游中继下发的是同一层。
-     * 失败冷却 30 秒，期间不打官方（取票 IP 限频）。
+     * 取一份下发清单。共享缓存按片长 4-10 秒；主备轮换；全 403 冷却
+     * 30 秒；失败旧清单顶住（返回 lastText），从未成功才返回 null。
      */
-    suspend fun playUrl(channel: YspChannel): String {
-        urlCache[channel.id]?.let {
-            if (it.urls.isEmpty() && it.expiresAt > System.currentTimeMillis()) return ""
-        }
-        val entries = try {
-            requestPlayUrls(channel)
-        } catch (e: Exception) {
-            emptyList()
-        }
-        var result = ""
-        for (entry in entries) {
-            result = resolveMediaPlaylist(entry)
-            if (result.isNotEmpty()) break
-        }
-        // 预取拍平失败不等于播不了：回退直给入口，让播放器自己取清单，
-        // 总好过一条链都不给（v8 实测全台「未找到链接」）。
-        if (result.isEmpty() && entries.isNotEmpty()) result = entries.first()
-        if (result.isEmpty()) {
-            urlCache[channel.id] = CachedUrls(emptyList(), System.currentTimeMillis() + 30_000L)
-        }
-        return result
-    }
-
-    /** 取主清单，拍平到第一个子清单；本身已是媒体清单则原样返回。 */
-    private suspend fun resolveMediaPlaylist(entry: String): String {
-        return try {
-            val text = app.get(
-                entry,
-                headers = mapOf(
-                    "Accept" to "application/vnd.apple.mpegurl,application/json,*/*",
-                    "Referer" to "https://live.cctv.cn/",
-                    "User-Agent" to "qqlive",
-                )
-            ).text
-            if (!text.trimStart().startsWith("#EXTM3U")) return ""
-            val lines = text.lines()
-            for (i in lines.indices) {
-                if (!lines[i].trim().startsWith("#EXT-X-STREAM-INF")) continue
-                for (j in i + 1 until lines.size) {
-                    val value = lines[j].trim()
-                    if (value.isEmpty() || value.startsWith("#")) continue
-                    val variant = java.net.URI(entry).resolve(value).toString()
-                    return if (isOfficialMediaUrl(variant)) variant else ""
-                }
+    fun relayManifest(channel: YspChannel, fetch: ChainFetcher): String? {
+        val st = state(channel.id)
+        synchronized(st.lock) {
+            val now = System.currentTimeMillis()
+            if (st.manifest.isNotEmpty() && now - st.manifestAt < st.refreshMs) {
+                return st.manifest
             }
-            entry
-        } catch (e: Exception) {
-            ""
+            if (now < st.cooldownUntil) {
+                return st.history.lastText.ifEmpty { null }
+            }
+            val coldStart = st.manifestAt == 0L || now - st.manifestAt > 30_000
+            var result = fetchRound(channel, st, fetch, coldStart)
+            if (result == null && st.entries.isNotEmpty()) {
+                // 缓存入口全失败：换票重取一轮（上游 acquire 两次尝试）
+                st.entries = emptyList()
+                result = fetchRound(channel, st, fetch, coldStart = false)
+            }
+            if (result != null) {
+                st.manifest = result
+                st.manifestAt = System.currentTimeMillis()
+                return result
+            }
+            return st.history.lastText.ifEmpty { null }
         }
     }
 
-    private suspend fun requestPlayUrls(channel: YspChannel): List<String> {
+    /** 一轮：必要时取票，按入口顺序试（成功入口已排首位），单 403 换下一个。 */
+    private fun fetchRound(
+        channel: YspChannel, st: ChannelState, fetch: ChainFetcher, coldStart: Boolean,
+    ): String? {
+        val now = System.currentTimeMillis()
+        if (st.entries.isEmpty() || now - st.entriesAt > 5 * 60_000L) {
+            if (coldStart && !takeTicketBudget()) return null
+            val entries = try {
+                requestPlayUrls(channel, fetch)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            if (entries.isEmpty()) return null
+            st.entries = entries
+            st.entriesAt = now
+        }
+        var forbidden = 0
+        for (entry in st.entries) {
+            try {
+                var resp = fetch.get(entry, UPSTREAM_HEADERS)
+                if (resp.status == 403) { forbidden++; continue }
+                if (resp.status != 200 || !ManifestUtil.isManifest(resp.text)) continue
+                val variant = ManifestUtil.firstVariant(resp.text, resp.finalUrl)
+                if (variant != null) {
+                    if (!isOfficialMediaUrl(variant)) continue
+                    resp = fetch.get(variant, UPSTREAM_HEADERS)
+                    if (resp.status == 403) { forbidden++; continue }
+                    if (resp.status != 200 || !ManifestUtil.isManifest(resp.text)) continue
+                }
+                if (!ManifestUtil.hasSegments(resp.text)) continue
+                // 成功入口下轮优先；媒体清单地址只作本轮结果，不单独缓存刷新
+                st.entries = listOf(entry) + st.entries.filter { it != entry }
+                val td = ManifestUtil.targetDuration(resp.text)
+                st.refreshMs = (td.coerceIn(4, 10) * 1000L).coerceAtLeast(4_000L)
+                return st.history.extend(ManifestUtil.absolutize(resp.text, resp.finalUrl))
+            } catch (e: Exception) {
+                // 单入口失败换下一个
+            }
+        }
+        if (st.entries.isNotEmpty() && forbidden == st.entries.size) {
+            lastError = "${channel.name} 主备入口清单全部 403，冷却 30 秒"
+            st.cooldownUntil = System.currentTimeMillis() + 30_000L
+            st.entries = emptyList()
+        }
+        return null
+    }
+
+    private fun requestPlayUrls(channel: YspChannel, fetch: ChainFetcher): List<String> {
         val ticket = createCKey(channel.channelId)
         val params = linkedMapOf(
             "atime" to "120",
@@ -308,27 +366,39 @@ object YangshipinApi {
             "$k=${java.net.URLEncoder.encode(v, "UTF-8")}"
         }
         val resp = JSONObject(
-            app.get(
+            fetch.get(
                 "$API_URL?$query",
-                headers = mapOf("User-Agent" to "qqlive", "Accept" to "application/json")
+                headers = mapOf("User-Agent" to "qqlive", "Accept" to "application/json"),
+                timeoutMs = 5000,
             ).text
         )
-        if (resp.optInt("iretcode", -1) != 0) return emptyList()
-        val urls = mutableListOf<String>()
-        resp.optString("playurl").takeIf { it.isNotEmpty() }?.let { urls.add(it) }
-        val backups = resp.optJSONArray("backurl_list")
-        if (backups != null) {
-            for (i in 0 until backups.length()) {
-                val item = backups.opt(i)
-                val url = when (item) {
-                    is String -> item
-                    is JSONObject -> item.optString("url").ifEmpty { item.optString("playurl") }
-                    else -> ""
-                }
-                if (url.isNotEmpty()) urls.add(url)
-            }
+        val iret = resp.optInt("iretcode", -1)
+        if (iret != 0) {
+            lastError = "${channel.name} 取票接口 iretcode=$iret ${resp.optString("errinfo")}".trim()
+            return emptyList()
         }
-        return urls.distinct().filter { isOfficialMediaUrl(it) }
+        // 与上游 collectUrls 逐项对齐：playurl + backurl_list/backurlList/backurl
+        // 三种形态（数组元素字符串或 {url/playurl}，或分号/逗号分隔字符串）
+        val values = mutableListOf(resp.optString("playurl"))
+        val backups = resp.opt("backurl_list") ?: resp.opt("backurlList") ?: resp.opt("backurl")
+        when (backups) {
+            is org.json.JSONArray -> for (i in 0 until backups.length()) {
+                val item = backups.opt(i)
+                values.add(
+                    when (item) {
+                        is String -> item
+                        is JSONObject -> item.optString("url").ifEmpty { item.optString("playurl") }
+                        else -> ""
+                    }
+                )
+            }
+            is String -> values.addAll(backups.split(';', ','))
+        }
+        val urls = values.map { it.trim() }.distinct().filter { isOfficialMediaUrl(it) }
+        if (urls.isEmpty()) {
+            lastError = "${channel.name} 取票接口未返回可用 HLS 地址（iretcode=0）"
+        }
+        return urls
     }
 
     // ---- cKey 票据（腾讯 TEA 封装，移植自上游 ckey.js） ----
@@ -555,14 +625,33 @@ class YangshipinProvider : MainAPI() {
     ): Boolean {
         val id = data.substringAfterLast("/")
         val channel = YangshipinApi.channels.firstOrNull { it.id == id } ?: return false
-        val url = YangshipinApi.playUrl(channel)
-        if (url.isEmpty()) return false
+        // 假地址：拦截器认领后内部取票刷新；source 必须是 provider 名，
+        // 播放器靠它找回 provider 取拦截器（ApiCMS 传名教训）
         callback.invoke(
-            newExtractorLink(name, name, url, ExtractorLinkType.M3U8) {
-                referer = "https://live.cctv.cn/"
-                headers = mapOf("User-Agent" to "qqlive")
-            }
+            newExtractorLink(name, name, "https://ysp.local/${channel.id}.m3u8", ExtractorLinkType.M3U8)
         )
         return true
+    }
+
+    override fun getVideoInterceptor(extractorLink: ExtractorLink): Interceptor =
+        YangshipinInterceptor()
+}
+
+/** 认领 ysp.local 假清单；其余请求（分片）加官方头代拉。 */
+class YangshipinInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val url = request.url
+        if (url.host == "ysp.local") {
+            val id = url.pathSegments.firstOrNull()?.removeSuffix(".m3u8") ?: ""
+            val channel = YangshipinApi.channels.firstOrNull { it.id == id }
+                ?: return syntheticError(request, 404, "unknown channel")
+            val text = YangshipinApi.relayManifest(channel, ChainFetcher(chain))
+                ?: return syntheticError(request, 502, "yangshipin manifest unavailable")
+            return syntheticManifest(request, text)
+        }
+        val builder = request.newBuilder()
+        YangshipinApi.UPSTREAM_HEADERS.forEach { (k, v) -> builder.header(k, v) }
+        return chain.proceed(builder.build())
     }
 }
