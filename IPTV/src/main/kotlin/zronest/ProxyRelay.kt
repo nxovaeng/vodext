@@ -216,13 +216,8 @@ class PlaylistHistory {
         return Parsed(header, segments, keptFrom, identity, declared)
     }
 
-    /** 同序号只下发首次见到的分片地址（文件名相同才沿用，换流以新为准）。 */
+    /** 同序号始终用最新分片地址：换票后旧入口 token 分片实测 403，不钉旧地址。 */
     private fun pin(segment: Segment): Segment {
-        val previous = pins[segment.seq]
-        if (previous != null && fileName(previous) == segment.fileName) {
-            if (previous == segment.url) return segment
-            return segment.copy(url = previous, lines = segment.lines.dropLast(1) + previous)
-        }
         pins[segment.seq] = segment.url
         return segment
     }
